@@ -1,0 +1,17 @@
+{
+  "name": "曲名",
+  "src": "简谱分块/简谱转录_合并.json",
+  "out": "输出曲谱.json",
+  "author": "原作者/改编者 标注 / 简谱转录",
+  "bpm": 100,
+  "gap": 30,
+  "desc": "按简谱逐小节重建（短版选段说明，♩=…），旋律/伴奏分声部",
+  "cross_ties": true,
+  "no_tie_before": [],
+  "trim_to": 0,
+  "tempo_changes": [],
+  "arp": [],
+  "arp_ms": 50,
+  "triplets": [],
+  "patch": []
+}
