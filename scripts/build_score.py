@@ -263,6 +263,33 @@ def to_midi_json(notes, name, author, bpm, gap, desc, tempo_changes=None, starts
                        'notes': ''.join(out)}, ensure_ascii=False, indent=2)
 
 
+def merge_key_overlaps(notes, min_sep=0):
+    """同一物理键在时间上交叠（或间隔小于 min_sep tick）的多个音符合并为一个连续按住区间，
+    既防止内声部/伴奏短音的 U 事件把同键长旋律音提前松开，又保证每两次击键间至少有 min_sep 的
+    真实抬键间隙（避免 to_midi_json 最小时长下限把前一个音延长到后一次 D 之后造成连按）。
+    返回 (新音符列表, 合并掉的额外音符数)。"""
+    byk = {}
+    for nt in notes:
+        byk.setdefault(nt['k'], []).append(nt)
+    out = []
+    for k, arr in byk.items():
+        arr = sorted([dict(nt) for nt in arr if nt['d'] > 0], key=lambda x: (x['t'], -x['d']))
+        cur = None
+        for nt in arr:
+            if cur is None:
+                cur = dict(nt)
+            elif nt['t'] < cur['t'] + cur['d'] + min_sep:
+                new_end = max(cur['t'] + cur['d'], nt['t'] + nt['d'])
+                cur['d'] = new_end - cur['t']
+            else:
+                out.append(cur)
+                cur = dict(nt)
+        if cur is not None:
+            out.append(cur)
+    out.sort(key=lambda x: (x['t'], x['k']))
+    return out, len(notes) - len(out)
+
+
 def compute_duration_seconds(starts, total_ticks, bpm, tempo_changes=None, measures=None):
     """考虑变速后的真实总秒数（按每个速度段覆盖的 tick 数计算）。"""
     # 变速点：(tick位置, 新bpm)。初始 bpm 从开头到第一个变速点
@@ -332,6 +359,7 @@ def build_one(cfg):
     tied = merge_cross_ties(notes, measures, starts,
                             cfg.get('no_tie_before')) if cfg.get('cross_ties') else 0
     notes, dropped = dedupe_close(notes)
+    notes, ovl = merge_key_overlaps(notes)
     sec = compute_duration_seconds(starts, total, bpm, tempo_changes, measures)
 
     desc = cfg.get('desc', f'按简谱逐小节重建（♩={bpm}），旋律/伴奏分声部，同键留抬键间隙')
@@ -341,7 +369,7 @@ def build_one(cfg):
     open(out, 'w', encoding='utf-8').write(js)
 
     print(f"{cfg.get('key_label', cfg['name'])}: 小节 {len(measures)} | 音符 {len(notes)} | "
-          f"修正 {fixed} | 跨小节延音 {tied} | 三连音等分 {tri} | 同键去重 {dropped}")
+          f"修正 {fixed} | 跨小节延音 {tied} | 三连音等分 {tri} | 同键去重 {dropped} | 同键重叠并音 {ovl}")
     print(f'  总时长 {sec:.2f}s（{int(sec // 60)}分{sec % 60:.1f}秒） | 输出 {out}（{os.path.getsize(out) // 1024} KB）')
     return out
 
