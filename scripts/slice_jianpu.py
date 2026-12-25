@@ -120,8 +120,35 @@ def find_systems(gray, min_run=None, thresh=180):
     systems = []
     for i, (y0, y1) in enumerate(ys):
         bh = max(1, y1 - y0)
+        # 候选列不仅要求暗像素总数 >= 0.5*bh，还要求存在「连续竖直段（桥接<=3px）>= 0.6*bh」，
+        # 否则竖向波浪线琶音记号（横向来回折线、单列累计暗点很多但连续段极短）会被误判为小节线！
         cs = dark[y0:y1 + 1, :].sum(axis=0)
-        xs = np.where(cs >= 0.5 * bh)[0]
+        cand = np.where(cs >= 0.35 * bh)[0]
+        good_x = []
+        for x in cand:
+            col = dark[y0:y1 + 1, x].astype(np.int8)
+            # 关键：不允许桥接空隙（bridge=0）！波浪线中心列会被斜笔连续穿过形成长暗段，
+            # 一旦桥接 2~3px 间隙就会把整条波浪线连成假直线；真正的小节线是实心无间隙竖线。
+            d = np.diff(np.concatenate(([0], col, [0])))
+            ss = np.where(d == 1)[0].tolist()
+            ee = np.where(d == -1)[0].tolist()
+            longest = max((b - a for a, b in zip(ss, ee)), default=0)
+            # 找最长连续段的区间，检查左右 6px 邻列在段内的暗像素比例：
+            # 实心直小节线邻列几乎全白(<5%)，而波浪线沿中心轴来回摆动，左右 6px 邻列大面积被墨迹占据(>30%)。
+            best_pair = max(((a, b) for a, b in zip(ss, ee)), key=lambda ab: ab[1] - ab[0], default=(0, 0))
+            r0, r1 = y0 + best_pair[0], y0 + best_pair[1]
+            seg_len = max(1, r1 - r0)
+            side_frac = 0.0
+            if r1 > r0 and 8 <= x < W - 8:
+                side_frac = max(float(dark[r0:r1, x - 6].mean()), float(dark[r0:r1, x + 6].mean()))
+            # 直线的最长连续段占其暗像素总数的比例高（跨两个谱表时每段约占一半 => >=0.42），
+            # 而波浪线横向折返，最长连续段只占零头（~0.1），以此区分。
+            # 单谱表小节线的连续段长度约为 0.028*页高（本批 ~121px / 页高 4329），
+            # 门槛取 max(50, 0.018*页高)（~78-81px）：高于花括号弧尖(~63px)、波浪线折段(~15px)、数字1(~40px)，低于小节线(121px)。
+            if (cs[x] >= 0.30 * bh and longest >= max(50.0, H * 0.021, 0.40 * cs[x])
+                    and side_frac < 0.25):
+                good_x.append(int(x))
+        xs = np.array(good_x, dtype=int)
         groups = []
         for x in xs:
             if not groups or x - groups[-1][-1] > 6:
@@ -134,6 +161,21 @@ def find_systems(gray, min_run=None, thresh=180):
             if bx and v - bx[-1] < 20:
                 continue
             bx.append(v)
+        # 防碎条保护：若出现远窄于常规小节宽度的细缝区间（< 0.3*中位小节宽），去掉产生细缝且 cs 较小的边界
+        if len(bx) >= 3:
+            widths = [bx[k + 1] - bx[k] for k in range(len(bx) - 1)]
+            mw = float(np.median(widths))
+            changed = True
+            while changed and len(bx) >= 3:
+                changed = False
+                for k in range(len(bx) - 1):
+                    if bx[k + 1] - bx[k] < 0.3 * mw:
+                        xi0, xi1 = int(round(bx[k])), int(round(bx[k + 1]))
+                        # 删掉 cs 较小的那个边界（首尾边界优先删非最外侧者）
+                        drop_idx = k if (k > 0 and cs[xi0] < cs[xi1]) else (k + 1 if k + 1 < len(bx) - 1 else k)
+                        bx.pop(drop_idx)
+                        changed = True
+                        break
         if len(bx) < 2:
             continue
 
